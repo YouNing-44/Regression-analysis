@@ -1,0 +1,22 @@
+# Python virtual environment
+venv/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Build artifacts
+build/
+dist/
+*.spec
+
+# APK files (large build outputs)
+*.apk
+
+# IDE
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db

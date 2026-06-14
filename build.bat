@@ -1,0 +1,40 @@
+@echo off
+title Linear Regression App Compiler
+echo =======================================================
+echo          Linear Regression App Compiler (PyInstaller)
+echo =======================================================
+echo.
+
+cd /d "%~dp0"
+
+echo [1/3] Ensuring icon exists...
+if not exist "app_icon.ico" (
+    echo Icon not found, generating icon first...
+    .\venv\Scripts\python.exe generate_icon.py
+) else (
+    echo Icon found!
+)
+echo.
+
+echo [2/3] Compiling application via PyInstaller...
+echo This may take a minute or two as it packages PySide6, Pandas, SciPy and Matplotlib...
+echo.
+
+.\venv\Scripts\python.exe -m PyInstaller --clean --noconfirm --onefile --windowed --icon=app_icon.ico --name=LinearRegression main.py
+
+if %ERRORLEVEL% NEQ 0 (
+    echo.
+    echo ERROR: PyInstaller compilation failed!
+    pause
+    exit /b %ERRORLEVEL%
+)
+
+echo.
+echo [3/3] Build completed successfully!
+echo Standalone executable is located at:
+echo %CD%\dist\LinearRegression.exe
+echo.
+echo Cleaning up temporary spec file...
+del /q LinearRegression.spec
+echo Done!
+pause
