@@ -698,6 +698,12 @@ class MainWindow(QMainWindow):
         self.line_style_combo.currentIndexChanged.connect(self.refresh_preview_plots)
         preview_layout.addWidget(self.line_style_combo, 6, 1)
 
+        # Custom Title Input
+        preview_layout.addWidget(QLabel("自定义图表标题:"), 7, 0)
+        self.chart_title_input = QLineEdit()
+        self.chart_title_input.setPlaceholderText("默认标题（留空自动生成）")
+        self.chart_title_input.textChanged.connect(self.refresh_preview_plots)
+        preview_layout.addWidget(self.chart_title_input, 7, 1)
         
         sidebar_layout.addWidget(self.preview_group)
         self.preview_group.setEnabled(False) # Enable after data parsed
@@ -1496,7 +1502,8 @@ class MainWindow(QMainWindow):
             meta = {
                 "x_col": self.x_combobox.currentText(),
                 "selected_ys": self.get_selected_y_columns(),
-                "model_type": self.model_combobox.currentData()
+                "model_type": self.model_combobox.currentData(),
+                "custom_chart_title": self.chart_title_input.text()
             }
             with open(backup_json, 'w', encoding='utf-8') as f:
                 json.dump(meta, f, ensure_ascii=False, indent=4)
@@ -1546,6 +1553,10 @@ class MainWindow(QMainWindow):
                 # Restore Y selections
                 selected_ys = meta.get("selected_ys", [])
                 self.update_y_list_widget(list(self.current_df.columns), selected_ys)
+                
+                # Restore Custom Chart Title
+                custom_chart_title = meta.get("custom_chart_title", "")
+                self.chart_title_input.setText(custom_chart_title)
             
             # 4. Run regression
             self.calculate_regression()
@@ -1835,8 +1846,12 @@ class MainWindow(QMainWindow):
             regression.MODEL_QUADRATIC: "二次拟合",
             regression.MODEL_SPLINE: "样条拟合"
         }
-        title_y_str = ", ".join(selected_ys) if len(selected_ys) <= 3 else f"{len(selected_ys)}组因变量"
-        ax.set_title(f"{title_y_str} 随 {x_col} 的{model_names[model_type]}图像", fontsize=11, pad=12, fontweight='bold')
+        custom_title = self.chart_title_input.text().strip()
+        if custom_title:
+            ax.set_title(custom_title, fontsize=11, pad=12, fontweight='bold')
+        else:
+            title_y_str = ", ".join(selected_ys) if len(selected_ys) <= 3 else f"{len(selected_ys)}组因变量"
+            ax.set_title(f"{title_y_str} 随 {x_col} 的{model_names[model_type]}图像", fontsize=11, pad=12, fontweight='bold')
         ax.set_xlabel(x_col, fontsize=10, labelpad=8)
         ax.set_ylabel("数值 (Value)" if len(selected_ys) > 1 else selected_ys[0], fontsize=10, labelpad=8)
         
@@ -2162,6 +2177,7 @@ class MainWindow(QMainWindow):
         self.file_path_edit.clear()
         self.x_combobox.clear()
         self.y_list_widget.clear()
+        self.chart_title_input.clear()
         self.variables_group.setEnabled(False)
         self.preview_group.setEnabled(False)
         
@@ -2330,17 +2346,21 @@ class MainWindow(QMainWindow):
             
         # Title
         if settings['show_title']:
-            model_names = {
-                regression.MODEL_LINEAR: "线性拟合",
-                regression.MODEL_LOGARITHMIC: "对数拟合",
-                regression.MODEL_EXPONENTIAL: "指数拟合",
-                regression.MODEL_POWER: "幂函数拟合",
-                regression.MODEL_QUADRATIC: "二次拟合",
-                regression.MODEL_SPLINE: "样条拟合"
-            }
-            title_y_str = ", ".join(selected_ys) if len(selected_ys) <= 3 else f"{len(selected_ys)}组因变量"
-            ax.set_title(f"{title_y_str} 随 {x_col} 的{model_names[model_type]}图像", 
-                         fontsize=12, pad=12, fontweight='bold', color=text_color)
+            custom_title = self.chart_title_input.text().strip()
+            if custom_title:
+                ax.set_title(custom_title, fontsize=12, pad=12, fontweight='bold', color=text_color)
+            else:
+                model_names = {
+                    regression.MODEL_LINEAR: "线性拟合",
+                    regression.MODEL_LOGARITHMIC: "对数拟合",
+                    regression.MODEL_EXPONENTIAL: "指数拟合",
+                    regression.MODEL_POWER: "幂函数拟合",
+                    regression.MODEL_QUADRATIC: "二次拟合",
+                    regression.MODEL_SPLINE: "样条拟合"
+                }
+                title_y_str = ", ".join(selected_ys) if len(selected_ys) <= 3 else f"{len(selected_ys)}组因变量"
+                ax.set_title(f"{title_y_str} 随 {x_col} 的{model_names[model_type]}图像", 
+                             fontsize=12, pad=12, fontweight='bold', color=text_color)
                          
         # Legend
         if settings['show_legend']:
