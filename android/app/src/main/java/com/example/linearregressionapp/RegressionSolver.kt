@@ -7,7 +7,8 @@ enum class ModelType(val key: String, val label: String) {
     LOGARITHMIC("logarithmic", "对数函数回归 (y = a ln(x) + b)"),
     EXPONENTIAL("exponential", "指数函数回归 (y = a e^(bx))"),
     POWER("power", "幂函数回归 (y = a x^b)"),
-    QUADRATIC("quadratic", "二次多项式回归 (y = ax^2 + bx + c)")
+    QUADRATIC("quadratic", "二次多项式回归 (y = ax^2 + bx + c)"),
+    SPLINE("spline", "三次样条插值 (Cubic Spline)")
 }
 
 data class RegressionResult(
@@ -43,7 +44,8 @@ data class RegressionResult(
     val slopeTrans: Double = 0.0,
     val interceptTrans: Double = 0.0,
     // Quadratic matrix inverse elements (multiplied by sErr^2) for variance calculations
-    val covMatrix: DoubleArray? = null // 9 elements for 3x3 cov matrix
+    val covMatrix: DoubleArray? = null, // 9 elements for 3x3 cov matrix
+    val splineM: DoubleArray? = null // For cubic spline derivatives
 )
 
 data class PredictionResult(
@@ -159,6 +161,122 @@ object RegressionSolver {
             if (invalidCount > 0) {
                 throw IllegalArgumentException("【数学限制】指数和幂函数回归要求因变量的所有数值必须全部大于 0（当前有 ${invalidCount} 个非正数）。")
             }
+        }
+
+        if (modelType == ModelType.SPLINE) {
+            // Sort data by x
+            val paired = x.indices.map { x[it] to y[it] }.sortedBy { it.first }
+            val sortedX = paired.map { it.first }.toDoubleArray()
+            val sortedY = paired.map { it.second }.toDoubleArray()
+            
+            // Check uniqueness of X
+            for (i in 0 until n - 1) {
+                if (abs(sortedX[i] - sortedX[i + 1]) < 1e-9) {
+                    throw IllegalArgumentException("【数学限制】三次样条插值要求自变量 X 的数值必须全部唯一（不能含有重复的 X 值）。")
+                }
+            }
+            
+            // Compute h
+            val h = DoubleArray(n - 1)
+            for (i in 0 until n - 1) {
+                h[i] = sortedX[i + 1] - sortedX[i]
+            }
+            
+            // Set up tridiagonal system of size N = n - 2
+            val N = n - 2
+            val aThomas = DoubleArray(N)
+            val bThomas = DoubleArray(N)
+            val cThomas = DoubleArray(N)
+            val dThomas = DoubleArray(N)
+            
+            for (k in 0 until N) {
+                val i = k + 1 // index in nodes: 1 to n-2
+                if (k > 0) {
+                    aThomas[k] = h[i - 1]
+                }
+                bThomas[k] = 2.0 * (h[i - 1] + h[i])
+                if (k < N - 1) {
+                    cThomas[k] = h[i]
+                }
+                dThomas[k] = 6.0 * ((sortedY[i + 1] - sortedY[i]) / h[i] - (sortedY[i] - sortedY[i - 1]) / h[i - 1])
+            }
+            
+            // Solve using Thomas Algorithm
+            val cPrime = DoubleArray(N)
+            val dPrime = DoubleArray(N)
+            val u = DoubleArray(N)
+            
+            if (N > 0) {
+                cPrime[0] = cThomas[0] / bThomas[0]
+                dPrime[0] = dThomas[0] / bThomas[0]
+                
+                for (k in 1 until N) {
+                    val denom = bThomas[k] - aThomas[k] * cPrime[k - 1]
+                    cPrime[k] = cThomas[k] / denom
+                    dPrime[k] = (dThomas[k] - aThomas[k] * dPrime[k - 1]) / denom
+                }
+                
+                u[N - 1] = dPrime[N - 1]
+                for (k in N - 2 downTo 0) {
+                    u[k] = dPrime[k] - cPrime[k] * u[k + 1]
+                }
+            }
+            
+            // M derivatives: M[0] = 0, M[n-1] = 0, M[i] = u[i-1] for i in 1..n-2
+            val M = DoubleArray(n)
+            for (i in 1 until n - 1) {
+                M[i] = u[i - 1]
+            }
+            
+            // Prediction at training points is exactly y
+            val yPred = sortedY.copyOf()
+            val residuals = DoubleArray(n) { 0.0 }
+            
+            // Standard correlation metrics
+            var sumXOrig = 0.0
+            var sumYOrig = 0.0
+            for (i in 0 until n) {
+                sumXOrig += sortedX[i]
+                sumYOrig += sortedY[i]
+            }
+            val meanXOrig = sumXOrig / n
+            val meanYOrig = sumYOrig / n
+            
+            var numR = 0.0
+            var denX = 0.0
+            var denY = 0.0
+            for (i in 0 until n) {
+                val dx = sortedX[i] - meanXOrig
+                val dy = sortedY[i] - meanYOrig
+                numR += dx * dy
+                denX += dx * dx
+                denY += dy * dy
+            }
+            val rValue = if (denX > 0.0 && denY > 0.0) numR / sqrt(denX * denY) else 0.0
+            
+            return RegressionResult(
+                modelType = ModelType.SPLINE,
+                n = n,
+                dfErr = n,
+                rValue = rValue,
+                rSquared = 1.0,
+                adjRSquared = 1.0,
+                mse = 0.0,
+                rmse = 0.0,
+                mae = 0.0,
+                sErr = 0.0,
+                pValue = 0.0,
+                tCrit = 0.0,
+                xData = sortedX,
+                yData = sortedY,
+                yPred = yPred,
+                residuals = residuals,
+                a = 0.0,
+                b = 0.0,
+                aCi = Pair(0.0, 0.0),
+                bCi = Pair(0.0, 0.0),
+                splineM = M
+            )
         }
 
         if (modelType != ModelType.QUADRATIC) {
@@ -511,6 +629,24 @@ object RegressionSolver {
         val sErr = fitRes.sErr
         val tCrit = fitRes.tCrit
 
+        if (modelType == ModelType.SPLINE) {
+            val prediction = evaluateSpline(
+                fitRes.xData,
+                fitRes.yData,
+                fitRes.splineM ?: DoubleArray(n),
+                xVal
+            )
+            return PredictionResult(
+                prediction = prediction,
+                seFit = 0.0,
+                sePred = 0.0,
+                ciLower = prediction,
+                ciUpper = prediction,
+                piLower = prediction,
+                piUpper = prediction
+            )
+        }
+
         if (modelType != ModelType.QUADRATIC) {
             if (modelType == ModelType.LOGARITHMIC || modelType == ModelType.POWER) {
                 if (xVal <= 0.0) {
@@ -629,5 +765,45 @@ object RegressionSolver {
                 piUpper = piUpper
             )
         }
+    }
+
+    private fun evaluateSpline(sortedX: DoubleArray, sortedY: DoubleArray, M: DoubleArray, xVal: Double): Double {
+        val n = sortedX.size
+        if (n == 0) return 0.0
+        if (n == 1) return sortedY[0]
+        
+        var i = 0
+        if (xVal <= sortedX[0]) {
+            i = 0
+        } else if (xVal >= sortedX[n - 1]) {
+            i = n - 2
+        } else {
+            var low = 0
+            var high = n - 2
+            while (low <= high) {
+                val mid = (low + high) / 2
+                if (xVal >= sortedX[mid] && xVal <= sortedX[mid + 1]) {
+                    i = mid
+                    break
+                } else if (xVal < sortedX[mid]) {
+                    high = mid - 1
+                } else {
+                    low = mid + 1
+                }
+            }
+        }
+        
+        val h = sortedX[i + 1] - sortedX[i]
+        if (h <= 0.0) return sortedY[i]
+        
+        val mThis = M[i]
+        val mNext = M[i + 1]
+        
+        val term1 = mNext / (6.0 * h) * (xVal - sortedX[i]).pow(3)
+        val term2 = mThis / (6.0 * h) * (sortedX[i + 1] - xVal).pow(3)
+        val term3 = (sortedY[i + 1] / h - h * mNext / 6.0) * (xVal - sortedX[i])
+        val term4 = (sortedY[i] / h - h * mThis / 6.0) * (sortedX[i + 1] - xVal)
+        
+        return term1 + term2 + term3 + term4
     }
 }

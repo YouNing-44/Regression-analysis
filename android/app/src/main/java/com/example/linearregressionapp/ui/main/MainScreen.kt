@@ -680,7 +680,12 @@ fun FittingChartTab(
         )
 
         // Intercept & Slope Cards
-        if (result.modelType == ModelType.QUADRATIC) {
+        if (result.modelType == ModelType.SPLINE) {
+            MetricItemCard(
+                title = "全局拟合参数说明",
+                value = "三次样条插值属于分段插值模型，无全局斜率或截距参数。"
+            )
+        } else if (result.modelType == ModelType.QUADRATIC) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -798,6 +803,7 @@ private fun getEquationText(res: RegressionResult): String {
         ModelType.EXPONENTIAL -> String.format(java.util.Locale.US, "y = %.4f * e^(%.4f * x)", res.a, res.b)
         ModelType.POWER -> String.format(java.util.Locale.US, "y = %.4f * x^(%.4f)", res.a, res.b)
         ModelType.QUADRATIC -> String.format(java.util.Locale.US, "y = %.4f * x² + %.4f * x + %.4f", res.a, res.b, res.c)
+        ModelType.SPLINE -> "三次样条插值 (分段曲线)"
     }
 }
 

@@ -9,6 +9,7 @@ MODEL_LOGARITHMIC = 'logarithmic'
 MODEL_EXPONENTIAL = 'exponential'
 MODEL_POWER = 'power'
 MODEL_QUADRATIC = 'quadratic'
+MODEL_SPLINE = 'spline'
 
 def parse_input_data(text_data):
     """
@@ -115,7 +116,7 @@ def fit_regression(df, x_col, y_col, model_type=MODEL_LINEAR):
             raise ValueError(f"【数学限制】指数和幂函数回归要求因变量 {y_col} 的数值必须全部大于 0（含有 {np.sum(y <= 0)} 个非正数值）。")
             
     # Solve linear transform models (Linear, Log, Exp, Power)
-    if model_type != MODEL_QUADRATIC:
+    if model_type not in [MODEL_QUADRATIC, MODEL_SPLINE]:
         # Transform variables
         if model_type == MODEL_LINEAR:
             x_trans = x
@@ -217,6 +218,38 @@ def fit_regression(df, x_col, y_col, model_type=MODEL_LINEAR):
             'b': b_orig,
             'a_ci': a_ci,
             'b_ci': b_ci
+        }
+        
+    elif model_type == MODEL_SPLINE:
+        # Sort values by x
+        sort_idx = np.argsort(x)
+        x = x[sort_idx]
+        y = y[sort_idx]
+        
+        # Check uniqueness of x
+        if len(np.unique(x)) < len(x):
+            raise ValueError(f"【数学限制】三次样条插值要求自变量 {x_col} 的数值必须全部唯一（不能含有重复的 X 值）。")
+            
+        from scipy.interpolate import CubicSpline
+        cs = CubicSpline(x, y, bc_type='natural')
+        y_pred = cs(x)
+        residuals = y - y_pred
+        
+        param_dict = {
+            'model_type': MODEL_SPLINE,
+            'n': n,
+            'df_err': n,
+            'p_value': 0.0,
+            't_crit': 0.0,
+            'x_data': x,
+            'y_data': y,
+            'y_pred': y_pred,
+            'residuals': residuals,
+            'cs': cs,
+            'a': 0.0,
+            'b': 0.0,
+            'a_ci': (0.0, 0.0),
+            'b_ci': (0.0, 0.0)
         }
         
     else:
@@ -330,6 +363,12 @@ def calculate_confidence_bands(fit_results, x_grid, confidence_level=0.95):
     Returns: y_fit, ci_lower, ci_upper, pi_lower, pi_upper
     """
     model_type = fit_results['model_type']
+    
+    if model_type == MODEL_SPLINE:
+        cs = fit_results['cs']
+        y_fit = cs(x_grid)
+        return y_fit, y_fit, y_fit, y_fit, y_fit
+        
     n = fit_results['n']
     df_err = fit_results['df_err']
     s_err = fit_results['s_err']
@@ -419,6 +458,18 @@ def predict_single_value(fit_results, x_val, confidence_level=0.95):
     Predicts Y for a single X value, returning prediction, confidence & prediction intervals.
     """
     model_type = fit_results['model_type']
+    
+    if model_type == MODEL_SPLINE:
+        cs = fit_results['cs']
+        y_pred = float(cs(x_val))
+        return {
+            'prediction': y_pred,
+            'se_fit': 0.0,
+            'se_pred': 0.0,
+            'ci': (y_pred, y_pred),
+            'pi': (y_pred, y_pred)
+        }
+        
     n = fit_results['n']
     df_err = fit_results['df_err']
     s_err = fit_results['s_err']

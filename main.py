@@ -340,7 +340,7 @@ class MainWindow(QMainWindow):
         self.current_df = None
         self.fit_results = None
         
-        self.setWindowTitle("回归分析-By攸宁")
+        self.setWindowTitle("Regression analysis")
         self.setMinimumSize(1100, 750)
         
         # Set Window Icon
@@ -351,8 +351,9 @@ class MainWindow(QMainWindow):
         self.setup_ui()
         self.apply_stylesheet()
         
-        # Load demo data on startup to present a live UI instantly
-        self.load_demo_data()
+        # Try to restore auto-saved session, fallback to demo data if none exists
+        if not self.restore_autosave_session():
+            self.load_demo_data()
 
     def setup_ui(self):
         # Main central widget
@@ -515,6 +516,7 @@ class MainWindow(QMainWindow):
         # Check what is installed dynamically
         has_rapidocr = False
         try:
+            # pyrefly: ignore [missing-import]
             from rapidocr_onnxruntime import RapidOCR
             has_rapidocr = True
         except ImportError:
@@ -576,6 +578,7 @@ class MainWindow(QMainWindow):
         
         vars_layout.addWidget(QLabel("自变量 X (自变量):"), 0, 0)
         self.x_combobox = QComboBox()
+        self.x_combobox.currentIndexChanged.connect(self.on_x_changed)
         vars_layout.addWidget(self.x_combobox, 0, 1)
         
         vars_layout.addWidget(QLabel("因变量 Y (可多选):"), 1, 0, Qt.AlignTop)
@@ -611,6 +614,7 @@ class MainWindow(QMainWindow):
         self.model_combobox.addItem("指数回归 (Exponential)", regression.MODEL_EXPONENTIAL)
         self.model_combobox.addItem("幂函数回归 (Power)", regression.MODEL_POWER)
         self.model_combobox.addItem("二次多项式回归 (Quadratic)", regression.MODEL_QUADRATIC)
+        self.model_combobox.addItem("三次样条插值 (Cubic Spline)", regression.MODEL_SPLINE)
         vars_layout.addWidget(self.model_combobox, 2, 1)
         
         sidebar_layout.addWidget(self.variables_group)
@@ -1281,7 +1285,6 @@ class MainWindow(QMainWindow):
                 if not data:
                     raise ValueError("表格为空，请输入数据。")
                     
-                import pandas as pd
                 df = pd.DataFrame(data, columns=headers)
                 # Convert to numeric
                 for col in df.columns:
@@ -1403,7 +1406,10 @@ class MainWindow(QMainWindow):
     def update_y_list_widget(self, columns, selected_ys=None):
         self.y_list_widget.blockSignals(True)
         self.y_list_widget.clear()
+        x_col = self.x_combobox.currentText()
         for col in columns:
+            if col == x_col:
+                continue
             item = QListWidgetItem(col)
             item.setFlags(item.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
             if selected_ys and col in selected_ys:
@@ -1412,6 +1418,142 @@ class MainWindow(QMainWindow):
                 item.setCheckState(Qt.Unchecked)
             self.y_list_widget.addItem(item)
         self.y_list_widget.blockSignals(False)
+
+    def on_x_changed(self):
+        # Update Y list widget to filter out the new X variable
+        if self.current_df is None:
+            cols = []
+            for c in range(self.input_data_table.columnCount()):
+                h_item = self.input_data_table.horizontalHeaderItem(c)
+                cols.append(h_item.text() if h_item else f"Column_{c}")
+        else:
+            cols = list(self.current_df.columns)
+            
+        curr_selected_ys = self.get_selected_y_columns()
+        new_x = self.x_combobox.currentText()
+        valid_ys = [y for y in curr_selected_ys if y in cols and y != new_x]
+        if not valid_ys and len(cols) >= 2:
+            for col in cols:
+                if col != new_x:
+                    valid_ys = [col]
+                    break
+                    
+        self.update_y_list_widget(cols, valid_ys)
+        self.clear_regression_results()
+
+    def clear_regression_results(self):
+        self.fit_results = None
+        self.save_plot_btn.setEnabled(False)
+        self.save_resid_plot_btn.setEnabled(False)
+        self.export_report_btn.setEnabled(False)
+        self.export_data_btn.setEnabled(False)
+        self.pred_btn.setEnabled(False)
+        
+        self.active_y_combo.blockSignals(True)
+        self.active_y_combo.clear()
+        self.active_y_combo.blockSignals(False)
+        self.active_y_bar.setVisible(False)
+        
+        # Reset metric cards
+        self.card_rsq.update_values("--", "等待计算")
+        self.card_corr.update_values("--", "等待计算")
+        self.card_pval.update_values("--", "等待计算")
+        self.card_formula.update_values("--", "等待计算")
+        
+        # Clear plots
+        self.plot_canvas.axes.clear()
+        self.plot_canvas.axes.text(0.5, 0.5, "等待输入数据以绘制曲线", ha='center', va='center', color='#a1a1aa')
+        self.plot_canvas.draw()
+        
+        self.resid_canvas.axes.clear()
+        self.resid_canvas.axes.text(0.5, 0.5, "等待输入数据以绘制残差图", ha='center', va='center', color='#a1a1aa')
+        self.resid_canvas.draw()
+        
+        # Clear table
+        self.stats_table.clearContents()
+        self.stats_table.setRowCount(0)
+        
+        # Reset predictor text
+        self.pred_results_lbl.setText("请输入数据并运行回归后，在此输入自变量的值以求取预测区间。")
+
+    def auto_save_session(self):
+        try:
+            if self.current_df is None or self.current_df.empty:
+                return
+                
+            if getattr(sys, 'frozen', False):
+                app_dir = os.path.dirname(sys.executable)
+            else:
+                app_dir = os.path.dirname(os.path.abspath(__file__))
+            
+            # Save CSV data
+            backup_csv = os.path.join(app_dir, "autosave_data.csv")
+            self.current_df.to_csv(backup_csv, index=False, encoding='utf-8-sig')
+            
+            # Save JSON metadata
+            import json
+            backup_json = os.path.join(app_dir, "autosave_meta.json")
+            meta = {
+                "x_col": self.x_combobox.currentText(),
+                "selected_ys": self.get_selected_y_columns(),
+                "model_type": self.model_combobox.currentData()
+            }
+            with open(backup_json, 'w', encoding='utf-8') as f:
+                json.dump(meta, f, ensure_ascii=False, indent=4)
+                
+        except Exception as e:
+            print(f"自动保存会话失败: {e}")
+
+    def restore_autosave_session(self):
+        try:
+            if getattr(sys, 'frozen', False):
+                app_dir = os.path.dirname(sys.executable)
+            else:
+                app_dir = os.path.dirname(os.path.abspath(__file__))
+            
+            backup_csv = os.path.join(app_dir, "autosave_data.csv")
+            backup_json = os.path.join(app_dir, "autosave_meta.json")
+            
+            if not os.path.exists(backup_csv):
+                return False
+                
+            # 1. Load CSV data
+            self.current_df = pd.read_csv(backup_csv)
+            self.update_input_data_table()
+            self.data_tabs.setCurrentIndex(0) # Select table tab
+            
+            # 2. Parse data to enable controls and sync
+            self.parse_data()
+            
+            # 3. Load metadata if exists
+            if os.path.exists(backup_json):
+                import json
+                with open(backup_json, 'r', encoding='utf-8') as f:
+                    meta = json.load(f)
+                
+                # Restore X selection
+                x_col = meta.get("x_col")
+                if x_col and x_col in self.current_df.columns:
+                    self.x_combobox.setCurrentText(x_col)
+                
+                # Restore Model selection
+                model_type = meta.get("model_type")
+                if model_type:
+                    index = self.model_combobox.findData(model_type)
+                    if index != -1:
+                        self.model_combobox.setCurrentIndex(index)
+                        
+                # Restore Y selections
+                selected_ys = meta.get("selected_ys", [])
+                self.update_y_list_widget(list(self.current_df.columns), selected_ys)
+            
+            # 4. Run regression
+            self.calculate_regression()
+            self.sidebar_status.setText("已自动恢复您上次异常关闭时的会话数据和计算！")
+            return True
+        except Exception as e:
+            print(f"恢复会话失败: {e}")
+            return False
 
     def on_y_item_changed(self, item):
         if self.fit_results is not None:
@@ -1483,6 +1625,10 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "未选择因变量", "请在因变量列表中选择至少一个因变量。")
             return
             
+        # Auto-save session data for recovery (only if not loading demo data)
+        if not getattr(self, 'is_loading_demo', False):
+            self.auto_save_session()
+        
         model_type = self.model_combobox.currentData()
         
         self.fit_results = {}
@@ -1585,13 +1731,16 @@ class MainWindow(QMainWindow):
             sign_b = "+" if b >= 0 else "-"
             sign_c = "+" if c >= 0 else "-"
             eq_str = f"Y = {a:.4f}*X² {sign_b} {abs(b):.4f}*X {sign_c} {abs(c):.4f}"
+        elif model_type == regression.MODEL_SPLINE:
+            eq_str = "分段三次样条曲线 (Cubic Spline)"
             
         model_names = {
             regression.MODEL_LINEAR: "线性回归",
             regression.MODEL_LOGARITHMIC: "对数回归",
             regression.MODEL_EXPONENTIAL: "指数回归",
             regression.MODEL_POWER: "幂函数回归",
-            regression.MODEL_QUADRATIC: "二次多项式"
+            regression.MODEL_QUADRATIC: "二次多项式",
+            regression.MODEL_SPLINE: "三次样条插值"
         }
         self.card_formula.update_values(eq_str, f"模型: {model_names[model_type]}", "#a78bfa")
 
@@ -1666,8 +1815,8 @@ class MainWindow(QMainWindow):
             if self.show_curve_chk.isChecked():
                 ax.plot(x_grid, y_fit, color=line_color, linestyle=line_style, linewidth=2.5, label=f'{y_col} 拟合曲线', zorder=5)
                 
-            # For active Y, draw Confidence and Prediction intervals
-            if y_col == active_y:
+            # For active Y, draw Confidence and Prediction intervals (only if not spline)
+            if y_col == active_y and model_type != regression.MODEL_SPLINE:
                 # Fill 95% Confidence Interval band (Mean Response)
                 if self.show_ci_chk.isChecked():
                     ax.fill_between(x_grid, ci_lower, ci_upper, color=line_color, alpha=0.15, label=f'{y_col} 95% 置信区间', zorder=2)
@@ -1683,7 +1832,8 @@ class MainWindow(QMainWindow):
             regression.MODEL_LOGARITHMIC: "对数拟合",
             regression.MODEL_EXPONENTIAL: "指数拟合",
             regression.MODEL_POWER: "幂函数拟合",
-            regression.MODEL_QUADRATIC: "二次拟合"
+            regression.MODEL_QUADRATIC: "二次拟合",
+            regression.MODEL_SPLINE: "样条拟合"
         }
         title_y_str = ", ".join(selected_ys) if len(selected_ys) <= 3 else f"{len(selected_ys)}组因变量"
         ax.set_title(f"{title_y_str} 随 {x_col} 的{model_names[model_type]}图像", fontsize=11, pad=12, fontweight='bold')
@@ -1703,6 +1853,28 @@ class MainWindow(QMainWindow):
         # Draw Equation Box on preview for the active Y column
         show_eq = self.show_eq_chk.isChecked()
         show_r2 = self.show_r2_chk.isChecked()
+        if show_eq or show_r2:
+            lines = []
+            if show_eq:
+                a = res_active['a']
+                b = res_active['b']
+                if model_type == regression.MODEL_LINEAR:
+                    sign = "+" if b >= 0 else "-"
+                    eq_str = f"{active_y} = {a:.4f}*X {sign} {abs(b):.4f}"
+                elif model_type == regression.MODEL_LOGARITHMIC:
+                    sign = "+" if b >= 0 else "-"
+                    eq_str = f"{active_y} = {a:.4f}*ln(X) {sign} {abs(b):.4f}"
+                elif model_type == regression.MODEL_EXPONENTIAL:
+                    eq_str = f"{active_y} = {a:.4f} * e^({b:.4f}*X)"
+                elif model_type == regression.MODEL_POWER:
+                    eq_str = f"{active_y} = {a:.4f} * X^({b:.4f})"
+                elif model_type == regression.MODEL_QUADRATIC:
+                    c = res_active['c']
+                    sign_b = "+" if b >= 0 else "-"
+                    sign_c = "+" if c >= 0 else "-"
+                    eq_str = f"{active_y} = {a:.4f}*X² {sign_b} {abs(b):.4f}*X {sign_c} {abs(c):.4f}"
+                elif model_type == regression.MODEL_SPLINE:
+                    eq_str = f"{active_y} = 三次样条插值"
         if show_eq or show_r2:
             lines = []
             if show_eq:
@@ -1778,7 +1950,13 @@ class MainWindow(QMainWindow):
         res = self.fit_results[active_y]
         model_type = res['model_type']
         
-        if model_type != regression.MODEL_QUADRATIC:
+        if model_type == regression.MODEL_SPLINE:
+            self.stats_table.setRowCount(1)
+            item_desc = QTableWidgetItem("三次样条插值 (分段函数，不适用全局系数)")
+            self.stats_table.setItem(0, 0, item_desc)
+            for col in range(1, 5):
+                self.stats_table.setItem(0, col, QTableWidgetItem("-"))
+        elif model_type != regression.MODEL_QUADRATIC:
             self.stats_table.setRowCount(2)
             
             if model_type == regression.MODEL_LINEAR:
@@ -1963,12 +2141,16 @@ class MainWindow(QMainWindow):
         
         self.parse_data()
         self.update_y_list_widget(list(self.current_df.columns), ["期末成绩", "模拟成绩"])
+        
+        self.is_loading_demo = True
         self.calculate_regression()
+        self.is_loading_demo = False
+        
         self.sidebar_status.setText("成功加载『学习时间 vs 期末/模拟成绩』多组示例数据！")
 
     def clear_all(self):
         self.current_df = None
-        self.fit_results = None
+        self.clear_regression_results()
         
         self.input_data_table.blockSignals(True)
         self.input_data_table.clearContents()
@@ -1982,39 +2164,22 @@ class MainWindow(QMainWindow):
         self.y_list_widget.clear()
         self.variables_group.setEnabled(False)
         self.preview_group.setEnabled(False)
-        self.calculate_btn.setEnabled(False)
-        self.save_plot_btn.setEnabled(False)
-        self.save_resid_plot_btn.setEnabled(False)
-        self.export_report_btn.setEnabled(False)
-        self.export_data_btn.setEnabled(False)
-        self.pred_btn.setEnabled(False)
         
-        self.active_y_combo.blockSignals(True)
-        self.active_y_combo.clear()
-        self.active_y_combo.blockSignals(False)
-        self.active_y_bar.setVisible(False)
-        
-        # Reset metric cards
-        self.card_rsq.update_values("--", "等待计算")
-        self.card_corr.update_values("--", "等待计算")
-        self.card_pval.update_values("--", "等待计算")
-        self.card_formula.update_values("--", "等待计算")
-        
-        # Clear plots
-        self.plot_canvas.axes.clear()
-        self.plot_canvas.axes.text(0.5, 0.5, "等待输入数据以绘制曲线", ha='center', va='center', color='#a1a1aa')
-        self.plot_canvas.draw()
-        
-        self.resid_canvas.axes.clear()
-        self.resid_canvas.axes.text(0.5, 0.5, "等待输入数据以绘制残差图", ha='center', va='center', color='#a1a1aa')
-        self.resid_canvas.draw()
-        
-        # Clear table
-        self.stats_table.clearContents()
-        self.stats_table.setRowCount(0)
-        
-        # Reset predictor text
-        self.pred_results_lbl.setText("请输入数据并运行回归后，在此输入自变量的值以求取预测区间。")
+        # Delete auto-save files
+        try:
+            if getattr(sys, 'frozen', False):
+                app_dir = os.path.dirname(sys.executable)
+            else:
+                app_dir = os.path.dirname(os.path.abspath(__file__))
+            backup_csv = os.path.join(app_dir, "autosave_data.csv")
+            backup_json = os.path.join(app_dir, "autosave_meta.json")
+            if os.path.exists(backup_csv):
+                os.remove(backup_csv)
+            if os.path.exists(backup_json):
+                os.remove(backup_json)
+        except Exception as e:
+            print(f"删除自动保存备份失败: {e}")
+            
         self.sidebar_status.setText("已清空")
 
     def save_regression_plot(self):
@@ -2170,7 +2335,8 @@ class MainWindow(QMainWindow):
                 regression.MODEL_LOGARITHMIC: "对数拟合",
                 regression.MODEL_EXPONENTIAL: "指数拟合",
                 regression.MODEL_POWER: "幂函数拟合",
-                regression.MODEL_QUADRATIC: "二次拟合"
+                regression.MODEL_QUADRATIC: "二次拟合",
+                regression.MODEL_SPLINE: "样条拟合"
             }
             title_y_str = ", ".join(selected_ys) if len(selected_ys) <= 3 else f"{len(selected_ys)}组因变量"
             ax.set_title(f"{title_y_str} 随 {x_col} 的{model_names[model_type]}图像", 
@@ -2207,6 +2373,8 @@ class MainWindow(QMainWindow):
                     sign_b = "+" if b >= 0 else "-"
                     sign_c = "+" if c >= 0 else "-"
                     eq_str = f"{active_y} = {a:.4f}*X² {sign_b} {abs(b):.4f}*X {sign_c} {abs(c):.4f}"
+                elif model_type == regression.MODEL_SPLINE:
+                    eq_str = f"{active_y} = 三次样条插值"
                 lines.append(eq_str)
             if show_r2:
                 lines.append(f"{active_y} R² = {res_active['r_squared']:.4f}")
@@ -2286,7 +2454,8 @@ class MainWindow(QMainWindow):
                     regression.MODEL_LOGARITHMIC: "对数曲线回归 (Logarithmic)",
                     regression.MODEL_EXPONENTIAL: "指数曲线回归 (Exponential)",
                     regression.MODEL_POWER: "幂函数曲线回归 (Power)",
-                    regression.MODEL_QUADRATIC: "二次多项式回归 (Quadratic)"
+                    regression.MODEL_QUADRATIC: "二次多项式回归 (Quadratic)",
+                    regression.MODEL_SPLINE: "三次样条插值 (Cubic Spline)"
                 }
                 
                 report = (
@@ -2317,6 +2486,8 @@ class MainWindow(QMainWindow):
                         sign_b = "+" if res['b'] >= 0 else "-"
                         sign_c = "+" if res['c'] >= 0 else "-"
                         eq_str = f"Y = {res['a']:.6f} * X^2 {sign_b} {abs(res['b']):.6f} * X {sign_c} {abs(res['c']):.6f}"
+                    elif model_type == regression.MODEL_SPLINE:
+                        eq_str = "分段三次样条曲线 (Cubic Spline)"
                         
                     report += (
                         f"【因变量: {y_col}】\n"
@@ -2335,7 +2506,15 @@ class MainWindow(QMainWindow):
                         "  [回归系数与置信区间]\n"
                     )
                     
-                    if model_type != regression.MODEL_QUADRATIC:
+                    if model_type == regression.MODEL_SPLINE:
+                        report += (
+                            "    ----------------------------------------------------------------------\n"
+                            "    参数        估计值(Estimate)      95% 置信区间(95% CI)\n"
+                            "    ----------------------------------------------------------------------\n"
+                            "    分段三次样条曲线，无全局回归系数。各节点平滑连接。\n"
+                            "    ----------------------------------------------------------------------\n"
+                        )
+                    elif model_type != regression.MODEL_QUADRATIC:
                         report += (
                             "    ----------------------------------------------------------------------\n"
                             "    参数        估计值(Estimate)      95% 置信区间(95% CI)\n"

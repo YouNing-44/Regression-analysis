@@ -52,6 +52,24 @@ def test_all_models():
     pred = regression.predict_single_value(fit_exp, 5.0)
     print(f"[PASS] Exponential prediction at X=5: {pred['prediction']:.4f}, 95% CI: [{pred['ci'][0]:.4f}, {pred['ci'][1]:.4f}]")
     
+    # 6. Cubic Spline Test
+    fit_spline = regression.fit_regression(df, 'X', 'Y', regression.MODEL_SPLINE)
+    print(f"[PASS] Cubic Spline model fit completed, R^2 = {fit_spline['r_squared']:.4f}")
+    assert abs(fit_spline['r_squared'] - 1.0) < 1e-9
+    
+    # Predict exactly at one of the training points (should be equal to the Y value)
+    pred_pt = regression.predict_single_value(fit_spline, 3.0)
+    assert abs(pred_pt['prediction'] - 7.2) < 1e-9
+    print(f"[PASS] Cubic Spline prediction at X=3.0 (node point): {pred_pt['prediction']:.4f} (matches Y=7.2 exactly)")
+    
+    # Check duplicate X error
+    df_dup_x = pd.DataFrame({'X': [1.0, 2.0, 2.0, 3.0], 'Y': [1.0, 2.0, 3.0, 4.0]})
+    try:
+        regression.fit_regression(df_dup_x, 'X', 'Y', regression.MODEL_SPLINE)
+        raise AssertionError("Cubic Spline did not throw error on duplicate X values!")
+    except ValueError as e:
+        print(f"[PASS] Cubic Spline uniqueness check caught error: {e}")
+        
     print("\nAll regression model mathematical validations passed successfully!")
 
 if __name__ == "__main__":

@@ -190,7 +190,7 @@ object ChartRenderer {
             textPaint.textAlign = Paint.Align.RIGHT
             canvas.drawText(yLabel, marginLeft - textSize * 0.4f, py + textSize * 0.35f, textPaint)
         }
-
+                        
         // 3. Draw Axis Lines
         canvas.drawRect(marginLeft, marginTop, width - marginRight, height - marginBottom, axisPaint)
 
@@ -323,6 +323,7 @@ object ChartRenderer {
                     ModelType.EXPONENTIAL -> String.format(java.util.Locale.US, "y = %.4f * e^(%.4f * x)", primaryRes.a, primaryRes.b)
                     ModelType.POWER -> String.format(java.util.Locale.US, "y = %.4f * x^(%.4f)", primaryRes.a, primaryRes.b)
                     ModelType.QUADRATIC -> String.format(java.util.Locale.US, "y = %.4f * x² + %.4f * x + %.4f", primaryRes.a, primaryRes.b, primaryRes.c)
+                    ModelType.SPLINE -> "三次样条插值 (分段曲线)"
                 }
                 linesList.add(eqText)
             }

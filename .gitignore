@@ -20,3 +20,9 @@ dist/
 # OS
 .DS_Store
 Thumbs.db
+
+# Autosave meta
+autosave_meta.json
+
+# Executables
+*.exe
