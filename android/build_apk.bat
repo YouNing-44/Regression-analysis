@@ -7,7 +7,7 @@ echo Using Gradle from %GRADLE_BIN%
 call %GRADLE_BIN% assembleDebug
 if %ERRORLEVEL% EQU 0 (
     echo Build successful! Copying APK...
-    copy /y app\build\outputs\apk\debug\app-debug.apk ..\dist\LinearRegressionApp_Android.apk
+    copy /y app\build\outputs\apk\debug\app-debug.apk "..\dist\Regression analysis.apk"
 ) else (
     echo Build failed with error level %ERRORLEVEL%
 )

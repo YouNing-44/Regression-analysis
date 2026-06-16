@@ -2,7 +2,7 @@ import os
 from PIL import Image, ImageDraw
 
 def process_icons():
-    project_root = r"C:\Users\YouNing\Desktop\LinearRegressionApp"
+    project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     src_icon_path = os.path.join(project_root, "blan_-Arika1758162581422.jpg")
     
     if not os.path.exists(src_icon_path):

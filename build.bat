@@ -20,7 +20,7 @@ echo [2/3] Compiling application via PyInstaller...
 echo This may take a minute or two as it packages PySide6, Pandas, SciPy and Matplotlib...
 echo.
 
-.\venv\Scripts\python.exe -m PyInstaller --clean --noconfirm --onefile --windowed --icon=app_icon.ico --name=LinearRegression main.py
+.\venv\Scripts\python.exe -m PyInstaller --clean --noconfirm --onefile --windowed --icon=app_icon.ico --name="Regression analysis" main.py
 
 if %ERRORLEVEL% NEQ 0 (
     echo.
@@ -32,9 +32,9 @@ if %ERRORLEVEL% NEQ 0 (
 echo.
 echo [3/3] Build completed successfully!
 echo Standalone executable is located at:
-echo %CD%\dist\LinearRegression.exe
+echo %CD%\dist\Regression analysis.exe
 echo.
 echo Cleaning up temporary spec file...
-del /q LinearRegression.spec
+del /q "Regression analysis.spec"
 echo Done!
 pause
